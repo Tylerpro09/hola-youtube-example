@@ -251,10 +251,10 @@ public final class MainActivity extends Activity {
                 lower.endsWith(".cmd")||lower.endsWith(".ps1")||
                 lower.endsWith(".jar")||lower.endsWith(".sh");
             boolean insecure="http".equalsIgnoreCase(scheme);
-            String message="Archivo: "+safeName+"\\nServidor: "+host+
-                (insecure?"\\nAdvertencia: transferencia HTTP sin cifrado.":"")+
-                (executable?"\\nAdvertencia: archivo ejecutable.":"")+
-                "\\nRayo no analiza archivos con antivirus.";
+            String message="Archivo: "+safeName+"\nServidor: "+host+
+                (insecure?"\nAdvertencia: transferencia HTTP sin cifrado.":"")+
+                (executable?"\nAdvertencia: archivo ejecutable.":"")+
+                "\nRayo no analiza archivos con antivirus.";
             new AlertDialog.Builder(MainActivity.this)
                 .setTitle("Confirmar descarga")
                 .setMessage(message)
@@ -371,7 +371,7 @@ public final class MainActivity extends Activity {
         String site=url==null?"Sin página":url;
         new AlertDialog.Builder(this)
             .setTitle("Seguridad de la página")
-            .setMessage(message+"\\n\\n"+site+"\\n\\nSafe Browsing permanece activo; los certificados HTTPS inválidos se rechazan.")
+            .setMessage(message+"\n\n"+site+"\n\nSafe Browsing permanece activo; los certificados HTTPS inválidos se rechazan.")
             .setPositiveButton("Cerrar",null).show();
     }
     private void showPrivacyInfo(){
