@@ -1,0 +1,27 @@
+name: Rayo Windows setup
+on:
+  workflow_dispatch:
+  push:
+    branches: [rayo-browser-windows-setup-20261207]
+    paths: ['desktop/**', '.github/workflows/rayo-windows.yml']
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet publish desktop/RayoBrowser.csproj -c Release -r win-x64 --self-contained true -o desktop/publish
+      - run: choco install nsis -y --no-progress
+      - shell: pwsh
+        run: |
+          Set-Location desktop
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" setup.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash RayoBrowser-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RayoBrowser-Setup
+          path: desktop/RayoBrowser-Setup.exe
+          if-no-files-found: error
