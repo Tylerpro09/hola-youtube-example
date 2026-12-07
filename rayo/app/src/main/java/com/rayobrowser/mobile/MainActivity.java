@@ -3,6 +3,7 @@ package com.rayobrowser.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.net.http.SslError;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -18,6 +19,8 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.SafeBrowsingResponse;
+import android.webkit.SslErrorHandler;
 import android.webkit.PermissionRequest;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebStorage;
@@ -54,6 +57,7 @@ public final class MainActivity extends Activity {
     private FrameLayout page;
     private ProgressBar loading;
     private TextView tabCounter;
+    private TextView securityBadge;
     private TextView status;
     private boolean blockTrackers = true;
     private long started;
@@ -63,6 +67,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().setStatusBarColor(NAVY);
         getWindow().setNavigationBarColor(NAVY);
+        WebView.setWebContentsDebuggingEnabled(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(NAVY);
@@ -73,6 +78,9 @@ public final class MainActivity extends Activity {
         root.addView(bar,new LinearLayout.LayoutParams(-1,dp(57)));
         textButton(bar,"‹",()->{if(active!=null&&active.canGoBack())active.goBack();});
         textButton(bar,"›",()->{if(active!=null&&active.canGoForward())active.goForward();});
+        securityBadge = textButton(bar,"●",()->showSecurityInfo());
+        securityBadge.setTextSize(13);
+        securityBadge.setContentDescription("Detalles de seguridad de la página");
         location = new EditText(this);
         location.setSingleLine(true);
         location.setSelectAllOnFocus(true);
@@ -135,6 +143,9 @@ public final class MainActivity extends Activity {
         WebView web=new WebView(this);
         WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(true);
+        // Popup scripts cannot launch windows without an explicit browser action.
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
         settings.setDomStorageEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSafeBrowsingEnabled(true);
@@ -155,10 +166,34 @@ public final class MainActivity extends Activity {
                 String scheme=request.getUrl().getScheme();
                 if("https".equalsIgnoreCase(scheme)||"http".equalsIgnoreCase(scheme))return false;
                 if("mailto".equalsIgnoreCase(scheme)||"tel".equalsIgnoreCase(scheme)){
-                    try{startActivity(new Intent(Intent.ACTION_VIEW,request.getUrl()));}
-                    catch(Exception ignored){toast("No hay app compatible");}
+                    if(!request.hasGesture())return true;
+                    Uri externalUrl=request.getUrl();
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Abrir otra aplicación")
+                        .setMessage("Esta página quiere abrir una aplicación para: "+scheme+".")
+                        .setNegativeButton("Cancelar",null)
+                        .setPositiveButton("Abrir",(dialog,which)->{
+                            try{startActivity(new Intent(Intent.ACTION_VIEW,externalUrl));}
+                            catch(Exception ignored){toast("No hay app compatible");}
+                        }).show();
+                } else if(request.isForMainFrame() && request.hasGesture()){
+                    toast("Enlace externo no admitido");
                 }
                 return true;
+            }
+            @Override public void onReceivedSslError(WebView w,SslErrorHandler handler,SslError error){
+                // No proceed() option for broken HTTPS certificates.
+                handler.cancel();
+                if(w==active){
+                    status.setText("Certificado HTTPS inválido: conexión cancelada");
+                    toast("Página HTTPS bloqueada por certificado inválido");
+                }
+            }
+            @Override public void onSafeBrowsingHit(WebView w,WebResourceRequest request,
+                                                    int threatType,SafeBrowsingResponse response){
+                // Never bypass Google's malware/phishing detection.
+                response.backToSafety(false);
+                if(w==active)toast("Sitio peligroso bloqueado por Safe Browsing");
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest request){
                 if(!blockTrackers||request.isForMainFrame())return null;
@@ -174,12 +209,14 @@ public final class MainActivity extends Activity {
                 if(w==active){
                     started=SystemClock.elapsedRealtime();
                     if(!location.hasFocus())location.setText(url);
+                    updateSecurityBadge(url);
                     loading.setVisibility(View.VISIBLE);
                 }
             }
             @Override public void onPageFinished(WebView w,String url){
                 if(w==active){
                     if(!location.hasFocus())location.setText(url);
+                    updateSecurityBadge(url);
                     loading.setVisibility(View.GONE);
                     status.setText("Carga aproximada: "+(SystemClock.elapsedRealtime()-started)+" ms");
                 }
@@ -199,24 +236,43 @@ public final class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((link,agent,disposition,mime,size)->{
-            try{
-                Uri target=Uri.parse(link);
-                String scheme=target.getScheme();
-                if(!"https".equalsIgnoreCase(scheme)&&!"http".equalsIgnoreCase(scheme)){
-                    toast("Descarga no admitida");return;
-                }
-                DownloadManager.Request r=new DownloadManager.Request(target);
-                String name=URLUtil.guessFileName(link,disposition,mime);
-                r.setTitle(name);
-                r.setMimeType(mime);
-                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);
-                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                if(agent!=null)r.addRequestHeader("User-Agent",agent);
-                String cookie=CookieManager.getInstance().getCookie(link);
-                if(cookie!=null)r.addRequestHeader("Cookie",cookie);
-                ((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
-                toast("Descargando "+name);
-            }catch(Exception exception){toast("No se pudo descargar");}
+            Uri target=Uri.parse(link);
+            String scheme=target.getScheme();
+            if(!"https".equalsIgnoreCase(scheme)&&!"http".equalsIgnoreCase(scheme)){
+                toast("Descarga no admitida");return;
+            }
+            String name=URLUtil.guessFileName(link,disposition,mime);
+            if(name==null||name.trim().isEmpty())name="descarga";
+            final String safeName=name;
+            final String host=target.getHost()==null?"desconocido":target.getHost();
+            String lower=name.toLowerCase(Locale.ROOT);
+            boolean executable=lower.endsWith(".apk")||lower.endsWith(".exe")||
+                lower.endsWith(".msi")||lower.endsWith(".bat")||
+                lower.endsWith(".cmd")||lower.endsWith(".ps1")||
+                lower.endsWith(".jar")||lower.endsWith(".sh");
+            boolean insecure="http".equalsIgnoreCase(scheme);
+            String message="Archivo: "+safeName+"\\nServidor: "+host+
+                (insecure?"\\nAdvertencia: transferencia HTTP sin cifrado.":"")+
+                (executable?"\\nAdvertencia: archivo ejecutable.":"")+
+                "\\nRayo no analiza archivos con antivirus.";
+            new AlertDialog.Builder(MainActivity.this)
+                .setTitle("Confirmar descarga")
+                .setMessage(message)
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Descargar",(dialog,which)->{
+                    try{
+                        DownloadManager.Request req=new DownloadManager.Request(target);
+                        req.setTitle(safeName);
+                        req.setMimeType(mime);
+                        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,safeName);
+                        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        if(agent!=null)req.addRequestHeader("User-Agent",agent);
+                        String cookie=CookieManager.getInstance().getCookie(link);
+                        if(cookie!=null)req.addRequestHeader("Cookie",cookie);
+                        ((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
+                        toast("Descargando "+safeName);
+                    }catch(Exception exception){toast("No se pudo descargar");}
+                }).show();
         });
         tabs.add(web);
         switchTab(web);
@@ -231,6 +287,7 @@ public final class MainActivity extends Activity {
         active.onResume();
         tabCounter.setText(String.valueOf(tabs.size()));
         if(active.getUrl()!=null)location.setText(active.getUrl());
+        updateSecurityBadge(active.getUrl());
     }
     private void showTabPicker(){
         PopupMenu menu=new PopupMenu(this,tabCounter);
@@ -260,6 +317,7 @@ public final class MainActivity extends Activity {
         menu.getMenu().add(0,6,6,"Inicio");
         menu.getMenu().add(0,7,7,"Borrar datos de navegación");
         menu.getMenu().add(0,8,8,"Privacidad y HTTP");
+        menu.getMenu().add(0,9,9,"Seguridad de la conexión");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
                 case 1:newTab(HOME);break;
@@ -283,10 +341,38 @@ public final class MainActivity extends Activity {
                 case 6:active.loadUrl(HOME);break;
                 case 7:clearBrowsingData();break;
                 case 8:showPrivacyInfo();break;
+                case 9:showSecurityInfo();break;
             }
             return true;
         });
         menu.show();
+    }
+    private void updateSecurityBadge(String url){
+        if(securityBadge==null)return;
+        if(url!=null && url.toLowerCase(Locale.ROOT).startsWith("https://")){
+            securityBadge.setText("TLS");
+            securityBadge.setTextColor(0xff83efc2);
+        }else if(url!=null && url.toLowerCase(Locale.ROOT).startsWith("http://")){
+            securityBadge.setText("HTTP");
+            securityBadge.setTextColor(0xffffcf79);
+        }else{
+            securityBadge.setText("●");
+            securityBadge.setTextColor(TEXT);
+        }
+    }
+    private void showSecurityInfo(){
+        String url=active==null?null:active.getUrl();
+        boolean https=url!=null&&url.toLowerCase(Locale.ROOT).startsWith("https://");
+        boolean http=url!=null&&url.toLowerCase(Locale.ROOT).startsWith("http://");
+        String message=https?
+            "Esta conexión usa HTTPS. El cifrado no garantiza que el sitio sea confiable.":
+            http?"Esta conexión HTTP no está cifrada. Rayo la permite, pero la red puede ver o modificar datos.":
+            "Página local o sin conexión HTTP/HTTPS.";
+        String site=url==null?"Sin página":url;
+        new AlertDialog.Builder(this)
+            .setTitle("Seguridad de la página")
+            .setMessage(message+"\\n\\n"+site+"\\n\\nSafe Browsing permanece activo; los certificados HTTPS inválidos se rechazan.")
+            .setPositiveButton("Cerrar",null).show();
     }
     private void showPrivacyInfo(){
         new AlertDialog.Builder(this)
