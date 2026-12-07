@@ -1,6 +1,7 @@
 package com.rayobrowser.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
@@ -17,6 +18,10 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
+import android.webkit.GeolocationPermissions;
+import android.webkit.WebStorage;
+import android.webkit.WebViewDatabase;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -36,7 +41,7 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
-    private static final String HOME = "https://www.google.com";
+    private static final String HOME = "about:blank";
     private static final int NAVY = Color.rgb(15,22,35);
     private static final int TEXT = Color.rgb(242,249,255);
     private static final String[] BLOCKED = {
@@ -136,6 +141,11 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setGeolocationEnabled(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setSaveFormData(false);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -176,6 +186,14 @@ public final class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){
+                // Deny camera, microphone and other website permissions by default.
+                request.deny();
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin,
+                    GeolocationPermissions.Callback callback){
+                callback.invoke(origin,false,false);
+            }
             @Override public void onProgressChanged(WebView w,int progress){
                 if(w==active){loading.setProgress(progress);if(progress>=100)loading.setVisibility(View.GONE);}
             }
@@ -240,6 +258,8 @@ public final class MainActivity extends Activity {
         menu.getMenu().add(0,4,4,blockTrackers?"Desactivar bloqueo":"Activar bloqueo");
         menu.getMenu().add(0,5,5,"Cerrar pestaña");
         menu.getMenu().add(0,6,6,"Inicio");
+        menu.getMenu().add(0,7,7,"Borrar datos de navegación");
+        menu.getMenu().add(0,8,8,"Privacidad y HTTP");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
                 case 1:newTab(HOME);break;
@@ -261,10 +281,48 @@ public final class MainActivity extends Activity {
                     }else active.loadUrl(HOME);
                     break;
                 case 6:active.loadUrl(HOME);break;
+                case 7:clearBrowsingData();break;
+                case 8:showPrivacyInfo();break;
             }
             return true;
         });
         menu.show();
+    }
+    private void showPrivacyInfo(){
+        new AlertDialog.Builder(this)
+            .setTitle("Privacidad de Rayo")
+            .setMessage("HTTP y HTTPS están permitidos. HTTP no cifra el tráfico; " +
+                "puede ser observado o modificado en la red. " +
+                "Los recursos HTTP incrustados en páginas HTTPS se restringen.\n\n" +
+                "Rayo bloquea algunos rastreadores y las cookies de terceros, " +
+                "deniega permisos sensibles y no envía telemetría propia. " +
+                "Los sitios, Android y el motor WebView pueden seguir observando datos. " +
+                "Esto no garantiza anonimato absoluto.")
+            .setPositiveButton("Entendido",null).show();
+    }
+    private void clearBrowsingData(){
+        new AlertDialog.Builder(this)
+            .setTitle("Borrar datos de navegación")
+            .setMessage("Se cerrarán las páginas abiertas y se borrarán cookies, caché, " +
+                "almacenamiento local e historial de las pestañas.")
+            .setNegativeButton("Cancelar",null)
+            .setPositiveButton("Borrar",(dialog,which)->{
+                for(WebView web:tabs){
+                    web.loadUrl("about:blank");
+                    web.clearHistory();
+                    web.clearFormData();
+                    web.clearSslPreferences();
+                    web.clearCache(true);
+                }
+                WebStorage.getInstance().deleteAllData();
+                WebViewDatabase db=WebViewDatabase.getInstance(this);
+                db.clearHttpAuthUsernamePassword();
+                db.clearFormData();
+                CookieManager.getInstance().removeAllCookies(value->{
+                    CookieManager.getInstance().flush();
+                    toast("Datos de navegación borrados");
+                });
+            }).show();
     }
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override public void onBackPressed(){
