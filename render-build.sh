@@ -19,7 +19,7 @@ yes | sdkmanager --licenses >/dev/null || true
 sdkmanager "platforms;android-35" "build-tools;35.0.0"
 echo "Installing Gradle..."
 curl --fail --location --retry 3 --silent --show-error "https://services.gradle.org/distributions/gradle-8.7-bin.zip" -o /tmp/rayo-gradle.zip
-unzip -q /tmp/rayo-gradle.zip -d "$HOME/gradle"
+unzip -oq /tmp/rayo-gradle.zip -d "$HOME/gradle"
 echo "Compiling APK..."
 cd rayo
 "$HOME/gradle/gradle-8.7/bin/gradle" :app:assembleDebug --no-daemon --max-workers=2
